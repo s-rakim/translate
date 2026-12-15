@@ -2,8 +2,7 @@
 
 A see-through overlay for Windows that translates what you type, as you type,
 and types the translation into whatever app you're working in: Word, Google
-Docs, Outlook, a chat box, anything with a text cursor. It works like the
-translate button on Google's phone keyboard, but for your PC.
+Docs, Outlook, a chat box, anything with a text cursor.
 
 ![overlay](docs/overlay.png)
 

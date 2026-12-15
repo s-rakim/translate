@@ -1,0 +1,7 @@
+# Windows GNU toolchain: link with LLVM's lld (ships with Rust). GNU ld leaves
+# some import slots unfilled when it mixes the import libraries made for
+# raw-dylib crates (windows-link) with MinGW's own, and tao's startup code
+# then jumps to an unfilled slot and crashes before main.
+[target.x86_64-pc-windows-gnu]
+linker = "rust-lld"
+rustflags = ["-C", "linker-flavor=ld.lld", "-C", "link-self-contained=yes"]

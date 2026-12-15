@@ -29,6 +29,8 @@ from .translators import TranslationPool, make_translator
 log = logging.getLogger("livetranslate")
 
 DRAIN_MS = 2500  # after turning off, how long late translations may still be typed
+HEAL_EVERY_MS = 20_000  # how often to re-attach the hooks while the user is idle
+HEAL_IDLE_S = 3.0
 
 
 class Controller(QObject):
@@ -59,6 +61,8 @@ class Controller(QObject):
         self._backoff_until = 0.0
         self._focus_attempts = 0
         self._detected = ""
+        self._last_key = time.monotonic()
+        self._drain_token = 0
 
         self._flush_timer = self._single_shot(self._flush)
         self._sync_timer = self._single_shot(self._sync)
@@ -71,6 +75,9 @@ class Controller(QObject):
         self._warm_timer = QTimer(self)
         self._warm_timer.setInterval(45_000)
         self._warm_timer.timeout.connect(self._keep_warm)
+        self._heal_timer = QTimer(self)
+        self._heal_timer.setInterval(HEAL_EVERY_MS)
+        self._heal_timer.timeout.connect(self._heal_hooks)
 
         o = overlay
         o.toggle_clicked.connect(self.toggle)
@@ -97,6 +104,7 @@ class Controller(QObject):
         self.kb_hook.install()
         self._fg_timer.start()
         self._warm_timer.start()
+        self._heal_timer.start()
         self.pool.warm()
         self._poll_foreground()
         self._refresh_ui()
@@ -104,6 +112,7 @@ class Controller(QObject):
     def stop(self) -> None:
         self._fg_timer.stop()
         self._warm_timer.stop()
+        self._heal_timer.stop()
         self.kb_hook.uninstall()
         self.mouse_hook.uninstall()
         self.pool.shutdown()
@@ -121,21 +130,30 @@ class Controller(QObject):
             return
         self.active = on
         self.composer.reset()
+        self._drain_token += 1
         if on:
-            self.mouse_hook.install()
+            self._install_mouse_hook()
             self._poll_foreground()
             self.pool.warm()
         else:
             # Let the last translation land, but stop capturing keys now.
             self.engine.finish()
             self._flush()
-            QTimer.singleShot(DRAIN_MS, self._drain_done)
+            token = self._drain_token
+            QTimer.singleShot(DRAIN_MS, lambda: self._drain_done(token))
         self.overlay.set_active(on)
         self._schedule_ui()
 
-    def _drain_done(self) -> None:
-        if self.active:
-            return
+    def _install_mouse_hook(self) -> None:
+        try:
+            self.mouse_hook.install()
+        except OSError:
+            log.exception("mouse hook failed")
+            self._show_status("Can't watch mouse clicks: click into the app, then press Esc before typing")
+
+    def _drain_done(self, token: int) -> None:
+        if self.active or token != self._drain_token:
+            return  # turned on again (or off again later) since then
         self.mouse_hook.uninstall()
         if self.engine.has_live():
             self.engine.hard_commit()
@@ -146,6 +164,7 @@ class Controller(QObject):
     def _on_key(self, ev: win32.KeyEvent) -> bool:
         if ev.injected:
             return False  # our own typing, or another tool's
+        self._last_key = time.monotonic()
         vk = ev.vk
         if not ev.down:
             self._pressed.discard(vk)
@@ -292,6 +311,18 @@ class Controller(QObject):
         self._backoff_until = time.monotonic() + delay
         self._flush_timer.start(int(delay * 1000))
 
+    def _heal_hooks(self) -> None:
+        """Windows silently drops a low-level hook whose callback is ever too
+        slow, and the app would quietly stop seeing keys. Re-attaching while
+        the user is idle costs nothing and makes that impossible to last."""
+        if time.monotonic() - self._last_key < HEAL_IDLE_S:
+            return
+        self.kb_hook.uninstall()
+        self.kb_hook.install()
+        if self.active:
+            self.mouse_hook.uninstall()
+            self._install_mouse_hook()
+
     def _keep_warm(self) -> None:
         # A tiny request every 45 s keeps the HTTP/2 connection open, so the
         # first word after turning translation on doesn't pay ~1.5 s of setup.
@@ -318,18 +349,23 @@ class Controller(QObject):
             return
         fg = win32.foreground_window()
         if fg != target:
-            if fg and win32.window_pid(fg) != self._pid:
-                self._poll_foreground()  # the user switched apps
+            own = bool(fg) and win32.window_pid(fg) == self._pid
+            if fg and not own and not win32.is_shell_window(fg):
+                self._poll_foreground()  # the user switched apps: that's the target now
                 self._schedule_sync()
                 return
-            if self._focus_attempts >= 5:
-                self._focus_attempts = 0
-                self._show_status("Couldn't switch back to the app; click into it")
+            if own and not self._ui_busy():
+                if self._focus_attempts >= 5:
+                    self._focus_attempts = 0
+                    self._show_status("Couldn't switch back to the app; click into it")
+                    return
+                self._focus_attempts += 1
+                win32.focus_window(target)  # hand the keyboard back to the app
+                self._sync_timer.start(40)
                 return
-            self._focus_attempts += 1
-            if fg:  # the overlay's menu took focus: hand it back
-                win32.focus_window(target)
-            self._sync_timer.start(40)
+            if not own:  # taskbar, Start menu, desktop: wait for the user
+                self._show_status("Waiting: click back into the app you're typing in", error=False)
+            self._sync_timer.start(120)  # (or one of the overlay's menus is open)
             return
         self._focus_attempts = 0
         if not win32.send_text(backspaces, text):
@@ -339,10 +375,23 @@ class Controller(QObject):
             self.engine.mark_typed(desired)
         self._schedule_ui()
 
+    @staticmethod
+    def _ui_busy() -> bool:
+        """One of the overlay's menus, drop-downs or dialogs is open."""
+        return QApplication.activePopupWidget() is not None or QApplication.activeModalWidget() is not None
+
     def _poll_foreground(self) -> None:
         fg = win32.foreground_window()
-        if not fg or win32.window_pid(fg) == self._pid:
+        if not fg:
             return
+        if win32.window_pid(fg) == self._pid:
+            # A drop-down or menu of the overlay took the keyboard; once it
+            # closes, give it straight back so typing goes on where it was.
+            if not self._ui_busy() and win32.is_window(self.target):
+                win32.focus_window(self.target)
+            return
+        if win32.is_shell_window(fg):
+            return  # taskbar, tray, Start menu: keep the app the user was in
         if fg != self.target:
             if self.engine.typed:
                 self.engine.hard_commit()  # the old app keeps what it has

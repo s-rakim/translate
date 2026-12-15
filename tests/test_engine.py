@@ -163,6 +163,36 @@ def test_language_change_rewrites_typed_text():
     assert e.typed == ""
 
 
+def test_line_break_waits_for_the_final_translation():
+    e = Engine()
+    e.insert("hel")
+    (early,) = e.take_requests()
+    e.insert("lo")
+    e.newline()
+    e.insert("x")
+    final, empty_line = e.take_requests()
+    assert final[2] == "hello"
+    e.apply_translation(*early, "HEL")
+    e.apply_translation(*empty_line, "X")
+    assert e.sync() == (0, "HEL")  # no Enter yet, and nothing after it
+    e.apply_translation(*final, "HELLO")
+    assert e.sync() == (0, "LO\nX")
+    assert e.typed == "X"  # the finished line was locked in
+
+
+def test_late_reply_in_old_language_is_ignored_after_switch():
+    e = Engine()
+    e.insert("Hi. ")
+    (old,) = e.take_requests()
+    e.retranslate_all()  # user picked another target language
+    (new,) = e.take_requests()
+    assert not e.apply_translation(*old, "HOLA. ")  # arrived late: ignored
+    assert e.sync() == (0, "")
+    assert e.apply_translation(*new, "BONJOUR. ")
+    assert e.sync() == (0, "BONJOUR. ")
+    assert e.typed == ""  # frozen with the new language only
+
+
 def test_whitespace_only_segment_needs_no_request():
     e = Engine()
     e.insert("  ")

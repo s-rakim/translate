@@ -103,9 +103,11 @@ The response time of the last translation is shown in the overlay's corner.
   app (a Windows rule). Run Live Translate as administrator too, if needed.
 - **Chinese/Japanese/Korean input methods** (IME) can't be used to type the
   source text; paste it with Ctrl+V instead.
-- **Word AutoCorrect that changes length** (for example `--` → `—` or
-  `(c)` → `©`) can throw off later corrections by a character. Same-length
-  changes such as smart quotes or capitalizing are fine.
+- **AutoCorrect that changes length** in Word or Docs (for example `--` →
+  `—` or `(c)` → `©`) can throw off later corrections by a character.
+  Same-length changes such as smart quotes or capitalizing are fine.
+- A line break is typed only once that line's final translation is in, so
+  Enter in a chat app never sends a half-finished translation.
 - If you click elsewhere before the last translation arrives, the last few
   words may not get typed. Wait for the bottom half to catch up.
 - Turn translation off before typing passwords: while it's on, everything

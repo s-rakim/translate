@@ -105,6 +105,7 @@ IsIconic = _fn(user32, "IsIconic", wt.BOOL, wt.HWND)
 GetWindowThreadProcessId = _fn(user32, "GetWindowThreadProcessId", wt.DWORD, wt.HWND, ctypes.POINTER(wt.DWORD))
 GetWindowTextLengthW = _fn(user32, "GetWindowTextLengthW", ctypes.c_int, wt.HWND)
 GetWindowTextW = _fn(user32, "GetWindowTextW", ctypes.c_int, wt.HWND, wt.LPWSTR, ctypes.c_int)
+GetClassNameW = _fn(user32, "GetClassNameW", ctypes.c_int, wt.HWND, wt.LPWSTR, ctypes.c_int)
 WindowFromPoint = _fn(user32, "WindowFromPoint", wt.HWND, wt.POINT)
 GetWindowLongPtrW = _fn(user32, "GetWindowLongPtrW", LONG_PTR, wt.HWND, ctypes.c_int)
 SetWindowLongPtrW = _fn(user32, "SetWindowLongPtrW", LONG_PTR, wt.HWND, ctypes.c_int, LONG_PTR)
@@ -305,6 +306,25 @@ def window_title(hwnd) -> str:
     buf = ctypes.create_unicode_buffer(n + 1)
     GetWindowTextW(hwnd, buf, n + 1)
     return buf.value
+
+
+def window_class(hwnd) -> str:
+    buf = ctypes.create_unicode_buffer(256)
+    GetClassNameW(hwnd, buf, len(buf))
+    return buf.value
+
+
+# Taskbar, tray, desktop, Start/search, Alt+Tab: never a place to type into.
+SHELL_CLASSES = frozenset({
+    "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow",
+    "TopLevelWindowForOverflowXamlIsland", "Progman", "WorkerW",
+    "Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow",
+    "MultitaskingViewFrame", "ForegroundStaging", "TaskListThumbnailWnd",
+})
+
+
+def is_shell_window(hwnd) -> bool:
+    return window_class(hwnd) in SHELL_CLASSES
 
 
 def is_window(hwnd) -> bool:

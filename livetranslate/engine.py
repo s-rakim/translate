@@ -69,7 +69,7 @@ class Engine:
         self.split_sentences = split_sentences
         self.history_chars = history_chars
         self._ids = itertools.count(1)
-        self._seqs = itertools.count(1)
+        self._seq = 0  # last request sequence number handed out
         self.segments: list[Segment] = [self._new()]
         self.typed = ""  # what we have typed into the target for the live region
         self.history_source = ""
@@ -148,7 +148,8 @@ class Engine:
             if seg.requested_source == seg.source:
                 continue
             seg.requested_source = seg.source
-            seq = next(self._seqs)
+            self._seq += 1
+            seq = self._seq
             if seg.source.strip():
                 out.append((seg.id, seq, seg.source))
             else:
@@ -179,9 +180,12 @@ class Engine:
                 seg.requested_source = None
 
     def retranslate_all(self) -> None:
-        """Languages or service changed: translate every live segment again."""
+        """Languages or service changed: translate every live segment again.
+        Replies to requests sent before now are ignored, so a late reply in
+        the old language can never be locked in."""
         for seg in self.segments:
             seg.requested_source = None
+            seg.applied_seq = max(seg.applied_seq, self._seq)
             if seg.translated_source is not None:
                 seg.translated_source = STALE
 
@@ -192,7 +196,15 @@ class Engine:
         for seg in self.segments:
             if not seg.ready:
                 break  # never type a later segment before an earlier one
-            parts.append(seg.output)
+            parts.append(seg.translation)
+            if seg.suffix:
+                if not seg.settled:
+                    # Type a line break only once the line's final translation
+                    # is in: backspacing over it is unsafe (Enter sends the
+                    # message in chat apps; in Word a backspace at a bulleted
+                    # line removes the bullet, not the break).
+                    break
+                parts.append(seg.suffix)
         return "".join(parts)
 
     def pending_edit(self) -> tuple[int, str, str]:

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live Translate</title>
+<style>/*STYLE*/</style>
+</head>
+<body>
+<div id="card" class="card">
+  <header class="bar">
+    <button id="source-lang" class="lang" title="Language you type in"><span class="lang-name">Detect language</span><span class="chev">&#9662;</span></button>
+    <button id="swap" class="icon" title="Swap languages" aria-label="Swap languages">&#8644;</button>
+    <button id="target-lang" class="lang" title="Language it is typed in"><span class="lang-name">Spanish</span><span class="chev">&#9662;</span></button>
+    <div class="grow" data-drag></div>
+    <button id="toggle" class="toggle" title="Turn translation on or off (Ctrl+Alt+T)">OFF</button>
+    <button id="settings" class="icon" title="Settings" aria-label="Settings">&#8943;</button>
+    <button id="hide" class="icon" title="Hide (the tray icon brings it back)" aria-label="Hide">&#8211;</button>
+    <button id="quit" class="icon" title="Quit Live Translate" aria-label="Quit">&#10005;</button>
+  </header>
+  <main class="body" data-drag>
+    <div id="source" class="text source" data-drag></div>
+    <div class="rule"></div>
+    <div id="target" class="text target" data-drag></div>
+  </main>
+  <footer class="foot" data-drag>
+    <span id="info" class="meta info"></span>
+    <span id="status" class="meta status"></span>
+    <span id="claude" class="meta"></span>
+    <span id="latency" class="meta"></span>
+    <div id="grip" class="grip" title="Resize"></div>
+  </footer>
+  <section id="panel" class="panel" hidden></section>
+  <div id="tip" class="tip" hidden></div>
+</div>
+<script>/*SCRIPT*/</script>
+</body>
+</html>

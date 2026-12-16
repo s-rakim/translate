@@ -1,0 +1,13 @@
+{
+  "name": "live-translate-ui",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Overlay UI for Live Translate. build.rs compiles it; run `npm install` once before `cargo build`.",
+  "scripts": {
+    "build:ui": "tsc -p ui",
+    "check:ui": "tsc -p ui --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}

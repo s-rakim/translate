@@ -104,4 +104,14 @@ jobs:
 
           SHA-256: ``$hash``
           "@
-          gh release create $tag target\release\LiveTranslate.exe --title "Live Translate $tag" --notes $notes
+          gh release view $tag --json tagName *> $null
+          if ($LASTEXITCODE -ne 0) {
+            # tag pushed with git: make the release
+            gh release create $tag target\release\LiveTranslate.exe --title "Live Translate $tag" --notes $notes
+          } else {
+            # release made on the Releases page: attach the exe, keep what was written there
+            gh release upload $tag target\release\LiveTranslate.exe --clobber
+            $body = (gh release view $tag --json body --jq .body) -join "`n"
+            if ([string]::IsNullOrWhiteSpace($body)) { $body = $notes } else { $body += "`n`nSHA-256 of LiveTranslate.exe: ``$hash``" }
+            gh release edit $tag --notes $body
+          }

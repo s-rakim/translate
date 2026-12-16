@@ -186,6 +186,12 @@ everything except the Win32 parts. To check that the Windows code still
 compiles from there: `rustup target add x86_64-pc-windows-gnu`, then
 `cargo check --target x86_64-pc-windows-gnu --all-targets`.
 
+Every push to `main` is built and tested on Windows by GitHub Actions
+(`.github/workflows/windows.yml`), which also starts the exe once to check
+that the overlay comes up. To publish a release, create one on the
+repository's Releases page with a new tag such as `v0.3.0` (or push that
+tag). The same build then attaches `LiveTranslate.exe` to it.
+
 For an end-to-end test, a debug build started with the environment variable
 `LIVETRANSLATE_TEST_INPUT=1` treats simulated keystrokes (from a script using
 `SendInput`) as if you had typed them. Release builds ignore it.

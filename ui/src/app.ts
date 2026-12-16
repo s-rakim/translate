@@ -333,6 +333,7 @@ function renderPanel(panel: Panel, s: Settings): void {
   const keepScroll = lastPanel !== "" && panel?.kind === "settings" ? ui.panel.scrollTop : 0;
   lastPanel = key;
   panelKind = panel?.kind ?? "";
+  ui.panel.classList.toggle("picker", panel?.kind === "picker");
   if (!panel) {
     ui.panel.hidden = true;
     ui.panel.replaceChildren();

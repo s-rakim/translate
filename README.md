@@ -5,7 +5,7 @@ and types the translation into whatever app you're working in: Word, Google
 Docs, Outlook, a chat box, anything with a text cursor. It works like the
 translate button on Google's phone keyboard, but for your PC.
 
-![overlay](docs/overlay.png)
+<img src="docs/overlay.png" width="540" alt="The overlay: English typed on top, the Spanish translation below">
 
 ## How it works
 

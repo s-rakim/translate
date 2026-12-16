@@ -13,7 +13,7 @@
   --accent: #38bdf8;
   --on: #16a34a;
   --on-edge: #4ade80;
-  --panel: rgba(17, 21, 31, 0.985);
+  --panel: rgb(17, 21, 31); /* solid: text behind a see-through panel bleeds through on a transparent window */
 }
 
 * { box-sizing: border-box; }
@@ -88,6 +88,8 @@ button:active { transform: translateY(0.5px); }
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* Room inside the clip for underlines on the last line. */
+.source { padding-bottom: 5px; }
 .text > .inner { max-height: 100%; overflow: hidden; display: flex; flex-direction: column-reverse; }
 .source { color: var(--text); }
 .target { color: var(--target); }
@@ -124,10 +126,13 @@ button:active { transform: translateY(0.5px); }
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
   animation: rise 120ms ease-out;
 }
+/* The language list scrolls on its own, so the title and search box stay put. */
+.panel.picker { display: flex; flex-direction: column; overflow: hidden; }
+.panel.picker .items { flex: 1; min-height: 0; overflow-y: auto; }
 .panel[hidden] { display: none; }
 @keyframes rise { from { opacity: 0; transform: translateY(4px); } }
-.panel::-webkit-scrollbar { width: 8px; }
-.panel::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.15); border-radius: 4px; }
+.panel::-webkit-scrollbar, .items::-webkit-scrollbar { width: 8px; }
+.panel::-webkit-scrollbar-thumb, .items::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.15); border-radius: 4px; }
 
 .panel-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .panel-title { font-size: 13px; font-weight: 600; flex: 1; }

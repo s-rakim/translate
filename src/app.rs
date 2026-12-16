@@ -113,13 +113,11 @@ fn start() -> Result<std::convert::Infallible, String> {
     window.set_outer_position(PhysicalPosition::new(x, y));
 
     // ---- controller --------------------------------------------------------------
-    let overlay = Arc::new(Mutex::new(hwnd));
     let notify: Notify = {
         let w = waker.clone();
         Arc::new(move |n| w.send(UserEvent::Notice(n)))
     };
-    let platform = Win32Platform { overlay };
-    let ctrl = Arc::new(Mutex::new(Controller::new(cfg, Some(path), secrets, Box::new(platform), notify)));
+    let ctrl = Arc::new(Mutex::new(Controller::new(cfg, Some(path), secrets, Box::new(Win32Platform), notify)));
 
     // ---- overlay page --------------------------------------------------------------
     let mut context = WebContext::new(Some(webview_data_dir()));
@@ -185,10 +183,13 @@ fn start() -> Result<std::convert::Infallible, String> {
     log::info!("overlay ready (ex-style {:#x})", win32::ex_style(hwnd));
 
     // ---- event loop -----------------------------------------------------------------------------
+    // Dropped on quit, which removes the icon; otherwise Windows can leave a
+    // dead icon in the tray until the mouse passes over it.
+    let mut tray = Some(tray);
     let mut tray_active = false;
     let mut quitting = false;
     event_loop.run(move |event, _, control_flow| {
-        let _keep_alive = (&context, &tray);
+        let _keep_alive = &context;
         match event {
             Event::UserEvent(UserEvent::Wake) => {}
             Event::UserEvent(UserEvent::Notice(n)) => lock(&ctrl).on_notice(n),
@@ -218,6 +219,7 @@ fn start() -> Result<std::convert::Infallible, String> {
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => lock(&ctrl).request_effect(Effect::Quit),
             Event::LoopDestroyed => {
                 win32::stop_hooks();
+                tray = None;
                 lock(&ctrl).stop();
                 log::info!("stopped");
                 log::logger().flush();
@@ -236,7 +238,9 @@ fn start() -> Result<std::convert::Infallible, String> {
                 }
                 if active != tray_active {
                     tray_active = active;
-                    let _ = tray.set_tooltip(Some(if active { TOOLTIP_ON } else { TOOLTIP_OFF }));
+                    if let Some(tray) = &tray {
+                        let _ = tray.set_tooltip(Some(if active { TOOLTIP_ON } else { TOOLTIP_OFF }));
+                    }
                 }
                 for effect in effects {
                     match effect {

@@ -73,7 +73,11 @@ pub trait Platform: Send {
     fn window_title(&self, window: isize) -> String;
     fn is_shell_window(&self, window: isize) -> bool;
     fn is_window(&self, window: isize) -> bool;
-    fn is_overlay_at(&self, x: i32, y: i32) -> bool;
+    /// A menu is open on the window's thread. For our own windows that is
+    /// the tray menu, which closes the moment it loses the keyboard.
+    fn menu_open(&self, window: isize) -> bool;
+    /// The point is on the overlay or another window of ours (the tray menu).
+    fn is_own_window_at(&self, x: i32, y: i32) -> bool;
     fn focus_window(&self, window: isize) -> bool;
     fn send_text(&self, backspaces: usize, text: &str) -> bool;
     fn send_mask_key(&self);
@@ -582,8 +586,8 @@ impl Controller {
     }
 
     pub fn on_mouse_down(&mut self, x: i32, y: i32) {
-        if self.platform.is_overlay_at(x, y) {
-            return; // click on the overlay itself
+        if self.platform.is_own_window_at(x, y) {
+            return; // click on the overlay or the tray menu: the caret stays put
         }
         if self.panel.is_some() {
             self.close_panel();
@@ -839,7 +843,7 @@ impl Controller {
                 self.schedule_sync(Duration::ZERO);
                 return;
             }
-            if own && self.panel.is_none() {
+            if own && !self.own_ui_busy(fg) {
                 if self.focus_attempts >= 5 {
                     self.focus_attempts = 0;
                     self.show_status("Couldn't switch back to the app; click into it", true);
@@ -854,7 +858,7 @@ impl Controller {
                 // taskbar, Start menu, desktop: wait for the user
                 self.show_status("Waiting: click back into the app you're typing in", false);
             }
-            self.schedule_sync(Duration::from_millis(120)); // (or a panel of the overlay is open)
+            self.schedule_sync(Duration::from_millis(120)); // (or a panel or the tray menu is open)
             return;
         }
         self.focus_attempts = 0;
@@ -868,15 +872,23 @@ impl Controller {
         self.ui_dirty = true;
     }
 
+    /// Leave the keyboard with our own window for now: a panel is open, or
+    /// the tray menu is (tray-icon makes its hidden window the foreground
+    /// window while the menu is up).
+    fn own_ui_busy(&self, fg: isize) -> bool {
+        self.panel.is_some() || self.platform.menu_open(fg)
+    }
+
     fn poll_foreground(&mut self) {
         let fg = self.platform.foreground_window();
         if fg == 0 {
             return;
         }
         if self.platform.is_own_window(fg) {
-            // The overlay got the keyboard (a click on it); give it straight
-            // back so typing goes on where it was.
-            if self.panel.is_none() && self.platform.is_window(self.target) {
+            // The overlay got the keyboard (a click on it, or the tray menu
+            // just closed); give it straight back so typing goes on where
+            // it was.
+            if !self.own_ui_busy(fg) && self.platform.is_window(self.target) {
                 self.platform.focus_window(self.target);
             }
             return;
@@ -1331,7 +1343,22 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::translators::{Translation, TranslationError, Translator};
     use std::sync::Mutex;
+
+    /// Stands in for Google so these tests never touch the network: requests
+    /// stay unanswered, and each test answers them itself via `on_notice`.
+    struct NoNetwork;
+
+    impl Translator for NoNetwork {
+        fn name(&self) -> &'static str {
+            "google"
+        }
+        fn translate(&self, _: &str, _: &str, _: &str) -> Result<Translation, TranslationError> {
+            std::thread::sleep(Duration::from_secs(600));
+            Err(TranslationError::new("offline"))
+        }
+    }
 
     /// A pretend desktop: one app window (7) and the overlay (99).
     #[derive(Default)]
@@ -1343,6 +1370,7 @@ mod tests {
         mouse_hook: Option<bool>,
         clipboard: Option<String>,
         mods: Mods,
+        menu_open: bool,
     }
 
     struct Fake(Arc<Mutex<FakeState>>);
@@ -1370,7 +1398,7 @@ mod tests {
             self.0.lock().unwrap().foreground
         }
         fn is_own_window(&self, w: isize) -> bool {
-            w == 99
+            w == 99 || w == 98 // overlay, tray icon's hidden window
         }
         fn window_title(&self, w: isize) -> String {
             format!("Window {w}")
@@ -1381,7 +1409,10 @@ mod tests {
         fn is_window(&self, w: isize) -> bool {
             w != 0
         }
-        fn is_overlay_at(&self, x: i32, _: i32) -> bool {
+        fn menu_open(&self, w: isize) -> bool {
+            w == 98 && self.0.lock().unwrap().menu_open
+        }
+        fn is_own_window_at(&self, x: i32, _: i32) -> bool {
             x >= 1000
         }
         fn focus_window(&self, w: isize) -> bool {
@@ -1419,6 +1450,7 @@ mod tests {
         let mut cfg = Config::default();
         cfg.target_lang = "fr".into();
         let mut c = Controller::new(cfg, None, secrets, Box::new(Fake(state.clone())), notify);
+        c.pool.set_translator(Arc::new(NoNetwork));
         c.start();
         (c, state, notices)
     }
@@ -1438,6 +1470,19 @@ mod tests {
             };
             assert!(key(c, vk), "key {ch:?} should be swallowed");
         }
+    }
+
+    /// The pool's answer to request `seq` for segment `key`.
+    fn answer(c: &mut Controller, key: u64, seq: u64, source: &str, translation: &str) {
+        c.on_notice(Notice::Pool(PoolEvent::Result {
+            key,
+            seq,
+            source: source.into(),
+            translation: translation.into(),
+            detected: String::new(),
+            correction: None,
+            ms: 0.0,
+        }));
     }
 
     fn later() -> Instant {
@@ -1544,6 +1589,35 @@ mod tests {
     }
 
     #[test]
+    fn the_tray_menu_keeps_the_keyboard_until_it_closes() {
+        let (mut c, state, _) = setup();
+        c.set_active(true);
+        type_text(&mut c, "hi");
+        c.tick(later()); // "hi" goes out as request 1
+        let id = c.engine.current().id;
+        {
+            // tray-icon makes its hidden window the foreground one while its menu is up
+            let mut s = state.lock().unwrap();
+            s.foreground = 98;
+            s.menu_open = true;
+        }
+        answer(&mut c, id, 1, "hi", "salut");
+        c.tick(later());
+        {
+            let s = state.lock().unwrap();
+            assert!(s.focus_calls.is_empty(), "taking the keyboard back would close the menu");
+            assert_eq!(s.typed, "");
+        }
+        state.lock().unwrap().menu_open = false; // an item was picked, or Esc
+        c.tick(later() + Duration::from_secs(1)); // hands the keyboard back to the app
+        c.tick(later() + Duration::from_secs(2)); // and types
+        let s = state.lock().unwrap();
+        assert_eq!(s.focus_calls, [7]);
+        assert_eq!(s.typed, "salut");
+        assert_eq!(c.target, 7);
+    }
+
+    #[test]
     fn switching_apps_moves_the_target() {
         let (mut c, state, _) = setup();
         assert_eq!(c.target, 7);
@@ -1647,6 +1721,49 @@ mod tests {
         assert!(c.engine.has_live());
         c.tick(Instant::now() + Duration::from_secs(5));
         assert!(!c.engine.has_live());
+    }
+
+    #[test]
+    fn a_late_translation_is_still_typed_after_turning_off() {
+        let (mut c, state, _) = setup();
+        c.set_active(true);
+        type_text(&mut c, "hi");
+        c.tick(later());
+        let id = c.engine.current().id;
+        c.set_active(false);
+        answer(&mut c, id, 1, "hi", "salut");
+        c.tick(Instant::now());
+        assert_eq!(state.lock().unwrap().typed, "salut");
+        assert_eq!(state.lock().unwrap().mouse_hook, Some(true), "clicks still count while draining");
+        c.tick(Instant::now() + Duration::from_secs(5));
+        assert!(!c.engine.has_live());
+        assert_eq!(state.lock().unwrap().mouse_hook, Some(false));
+    }
+
+    #[test]
+    fn typing_into_the_app_while_draining_drops_the_late_translation() {
+        let (mut c, state, _) = setup();
+        c.set_active(true);
+        type_text(&mut c, "hi");
+        c.tick(later());
+        let id = c.engine.current().id;
+        c.set_active(false);
+        assert!(!key(&mut c, 0x41), "keys go to the app once off");
+        assert!(!c.engine.has_live());
+        answer(&mut c, id, 1, "hi", "salut");
+        c.tick(Instant::now());
+        assert_eq!(state.lock().unwrap().typed, "", "never typed over the user's own text");
+    }
+
+    #[test]
+    fn turning_back_on_while_draining_keeps_the_text_live() {
+        let (mut c, _, _) = setup();
+        c.set_active(true);
+        c.engine.insert("hello");
+        c.set_active(false);
+        c.set_active(true);
+        c.tick(Instant::now() + Duration::from_secs(5));
+        assert!(c.engine.has_live());
     }
 
     #[test]

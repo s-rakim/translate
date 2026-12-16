@@ -6,7 +6,7 @@ use crate::controller::{KeyEvent, Mods, Platform};
 use crate::keys::{self, Step};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::OnceLock;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::Security::Cryptography::*;
@@ -356,6 +356,18 @@ pub fn root_window_at(x: i32, y: i32) -> isize {
     unsafe { GetAncestor(w, GA_ROOT) as isize }
 }
 
+/// A menu is open on the window's thread (menu mode, as for the tray menu).
+pub fn menu_open(window: isize) -> bool {
+    let thread = unsafe { GetWindowThreadProcessId(hwnd(window), std::ptr::null_mut()) };
+    if thread == 0 {
+        return false;
+    }
+    let mut info: GUITHREADINFO = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+    let ok = unsafe { GetGUIThreadInfo(thread, &mut info) } != 0;
+    ok && info.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE) != 0
+}
+
 pub fn focus_window(window: isize) -> bool {
     unsafe {
         if IsIconic(hwnd(window)) != 0 {
@@ -574,10 +586,7 @@ pub fn draw_icon(size: i32) -> Vec<u8> {
 // ---- the real platform ----------------------------------------------------------
 
 /// [`Platform`] backed by Win32.
-pub struct Win32Platform {
-    /// The overlay window, set once it exists.
-    pub overlay: Arc<Mutex<isize>>,
-}
+pub struct Win32Platform;
 
 impl Platform for Win32Platform {
     fn modifiers(&self) -> Mods {
@@ -604,9 +613,13 @@ impl Platform for Win32Platform {
     fn is_window(&self, window: isize) -> bool {
         is_window(window)
     }
-    fn is_overlay_at(&self, x: i32, y: i32) -> bool {
+    fn menu_open(&self, window: isize) -> bool {
+        menu_open(window)
+    }
+    fn is_own_window_at(&self, x: i32, y: i32) -> bool {
+        // The overlay, or the tray menu (a top-level popup of this process).
         let root = root_window_at(x, y);
-        root != 0 && root == *self.overlay.lock().expect("lock")
+        root != 0 && window_pid(root) == std::process::id()
     }
     fn focus_window(&self, window: isize) -> bool {
         focus_window(window)

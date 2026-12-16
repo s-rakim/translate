@@ -12,9 +12,13 @@ fn google_translates_and_suggests_spelling() {
     let g = GoogleTranslator::new();
     let t = g.translate("hello world", "en", "es").expect("translation");
     assert_eq!(t.text.to_lowercase().trim_end_matches('.'), "hola mundo");
-    let t = g.translate("helo wrld", "auto", "es").expect("translation");
+    // A whole sentence, so detection is stable (Google calls "helo wrld" Dutch).
+    let t = g.translate("I wnat to go hoem", "auto", "es").expect("translation");
     assert_eq!(t.detected, "en");
-    assert_eq!(t.correction.as_deref(), Some("hello world"));
+    assert_eq!(t.correction.as_deref(), Some("I want to go home"));
+    // No suggestion for text that is already right.
+    let t = g.translate("I want to go home", "auto", "es").expect("translation");
+    assert_eq!(t.correction, None);
 }
 
 #[test]

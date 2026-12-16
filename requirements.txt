@@ -1,2 +1,0 @@
-PySide6-Essentials>=6.6
-httpx[http2]>=0.27

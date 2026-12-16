@@ -16,11 +16,12 @@ if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw 'Node.js is n
 # run under the name dlltool.exe.
 $host_ = (rustc -vV | Select-String '^host: (.+)$').Matches[0].Groups[1].Value
 if ($host_ -like '*windows-gnu*') {
+    $sysroot = (rustc --print sysroot).Trim()
+    $bin = Join-Path $sysroot "lib\rustlib\$host_\bin"
     $tools = Join-Path $env:USERPROFILE '.cargo\gnu-tools'
     $dlltool = Join-Path $tools 'dlltool.exe'
     if (-not (Test-Path $dlltool)) {
-        $sysroot = (rustc --print sysroot).Trim()
-        $llvmAr = Join-Path $sysroot "lib\rustlib\$host_\bin\llvm-ar.exe"
+        $llvmAr = Join-Path $bin 'llvm-ar.exe'
         if (-not (Test-Path $llvmAr)) {
             Write-Host 'Adding the llvm-tools component (needed once for the GNU toolchain)...'
             rustup component add llvm-tools
@@ -29,6 +30,10 @@ if ($host_ -like '*windows-gnu*') {
         Copy-Item $llvmAr $dlltool
     }
     $env:PATH = "$tools;$env:PATH"
+    # .cargo\config.toml links with rust-lld (see the note there); give cargo
+    # its full path so it never depends on how the name is looked up.
+    $lld = Join-Path $bin 'rust-lld.exe'
+    if (Test-Path $lld) { $env:CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = $lld }
 }
 
 if (-not (Test-Path 'node_modules\typescript')) { npm install }

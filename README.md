@@ -41,7 +41,21 @@ Then, in this folder:
 
 It installs TypeScript locally (`npm install`), sets up the one extra tool
 the GNU toolchain needs (LLVM's `dlltool`, from the official `llvm-tools`
-component), and builds `target\release\LiveTranslate.exe`.
+component), and builds `target\release\LiveTranslate.exe`. Add `-Debug` for
+a debug build in `target\debug`.
+
+Two notes for the GNU toolchain, both handled for you:
+
+- **dlltool**: crates that call Windows through `raw-dylib` (`windows-link`,
+  used by `windows-sys`) need a `dlltool` that works without an
+  assembler. LLVM's does: it is `llvm-ar.exe` copied under the name
+  `dlltool.exe` into `%USERPROFILE%\.cargo\gnu-tools`, which `build.ps1` puts
+  on `PATH`.
+- **lld**: `.cargo\config.toml` links with `rust-lld` (it ships with Rust)
+  instead of MinGW's GNU `ld`. GNU `ld` leaves some import slots empty when it
+  mixes the import libraries LLVM's dlltool makes with MinGW's own, and the
+  program then crashes before `main`. `build.ps1` passes the full path of
+  `rust-lld.exe` from your toolchain, so it doesn't need to be on `PATH`.
 
 ## Start it
 
@@ -165,6 +179,17 @@ asked):
 .\build.ps1 -Test
 cargo test --test live -- --ignored
 ```
+
+The engine, controller, translator and Claude add-on tests don't need
+Windows: the overlay, tray and hooks are behind `cfg(windows)`, so on Linux or
+macOS `npm install`, then `cargo test --lib` and `npm run check:ui`, run
+everything except the Win32 parts. To check that the Windows code still
+compiles from there: `rustup target add x86_64-pc-windows-gnu`, then
+`cargo check --target x86_64-pc-windows-gnu --all-targets`.
+
+For an end-to-end test, a debug build started with the environment variable
+`LIVETRANSLATE_TEST_INPUT=1` treats simulated keystrokes (from a script using
+`SendInput`) as if you had typed them. Release builds ignore it.
 
 | File | What's in it |
 |---|---|

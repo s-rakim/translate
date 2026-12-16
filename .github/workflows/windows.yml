@@ -1,0 +1,106 @@
+# Builds and tests Live Translate on Windows the same way the README does
+# (GNU toolchain + build.ps1), starts the exe once to make sure the overlay
+# comes up, and on a version tag (v1.2.3) publishes the exe as a release.
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Rust (GNU toolchain, as in the README)
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --no-self-update
+          rustup default stable-x86_64-pc-windows-gnu
+          rustc -vV
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Each step keeps its output; if it fails, the last lines become an
+      # error annotation, so the failure can be read without the full log.
+      - name: Test
+        run: |
+          & .\build.ps1 -Test *> test.log; $code = $LASTEXITCODE
+          Get-Content test.log
+          if ($code) {
+            "::error title=build.ps1 -Test failed::" + ((Get-Content test.log -Tail 40) -join '%0A')
+            exit $code
+          }
+
+      - name: Build
+        run: |
+          & .\build.ps1 *> build.log; $code = $LASTEXITCODE
+          Get-Content build.log
+          if ($code) {
+            "::error title=build.ps1 failed::" + ((Get-Content build.log -Tail 40) -join '%0A')
+            exit $code
+          }
+
+      - name: Start it and check the overlay
+        run: |
+          $log = Join-Path $env:APPDATA 'LiveTranslate\livetranslate.log'
+          Remove-Item $log -ErrorAction SilentlyContinue
+          $app = Start-Process -FilePath target\release\LiveTranslate.exe -PassThru
+          $text = ''
+          for ($i = 0; $i -lt 30 -and $text -notmatch 'overlay ready'; $i++) {
+            Start-Sleep 1
+            if (Test-Path $log) { $text = Get-Content $log -Raw }
+          }
+          $exited = $app.HasExited
+          Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+          Write-Host $text
+          $m = [regex]::Match($text, 'overlay ready \(ex-style 0x([0-9a-f]+)\)')
+          if (-not $m.Success) {
+            "::error title=The overlay did not start::exited early: $exited%0A" + ($text -replace "`r?`n", '%0A')
+            exit 1
+          }
+          $style = [Convert]::ToInt64($m.Groups[1].Value, 16)
+          if (-not ($style -band 0x08000000) -or -not ($style -band 0x80)) {
+            "::error title=Wrong overlay window style::0x$($m.Groups[1].Value) is missing WS_EX_NOACTIVATE or WS_EX_TOOLWINDOW"
+            exit 1
+          }
+          "::notice title=Overlay started::ex-style 0x$($m.Groups[1].Value)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LiveTranslate
+          path: target/release/LiveTranslate.exe
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $hash = (Get-FileHash target\release\LiveTranslate.exe -Algorithm SHA256).Hash.ToLower()
+          $notes = @"
+          Type in your own language and the translation is typed live into whatever app you're in: Word, Google Docs, Outlook, a chat box.
+
+          **Download ``LiveTranslate.exe`` and run it.** No installer and nothing to set up. It's a single file you can put anywhere. A blue **A文** icon appears in the tray, then press **Ctrl+Alt+T** to start translating.
+
+          - Needs Windows 10 or 11 with the WebView2 runtime, which both already include.
+          - The exe isn't code-signed, so Windows SmartScreen may warn the first time. Click **More info**, then **Run anyway**.
+          - Settings and the log are in ``%APPDATA%\LiveTranslate``.
+
+          SHA-256: ``$hash``
+          "@
+          gh release create $tag target\release\LiveTranslate.exe --title "Live Translate $tag" --notes $notes

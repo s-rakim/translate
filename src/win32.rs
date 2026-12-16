@@ -377,10 +377,13 @@ pub fn focus_window(window: isize) -> bool {
     }
 }
 
-/// Clicking the overlay must never take focus away from Word or Docs.
+/// Clicking the overlay must never take focus away from Word or Docs, and
+/// it has no taskbar button or Alt+Tab entry. tao sets WS_EX_APPWINDOW,
+/// which would force both back, so it is cleared. Call before the window
+/// is first shown.
 pub fn make_overlay_window(window: isize) {
     unsafe {
-        let style = GetWindowLongPtrW(hwnd(window), GWL_EXSTYLE);
+        let style = GetWindowLongPtrW(hwnd(window), GWL_EXSTYLE) & !(WS_EX_APPWINDOW as isize);
         SetWindowLongPtrW(hwnd(window), GWL_EXSTYLE, style | (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) as isize);
     }
 }

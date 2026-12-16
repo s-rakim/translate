@@ -21,9 +21,9 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
 
@@ -74,13 +74,14 @@ jobs:
             exit 1
           }
           $style = [Convert]::ToInt64($m.Groups[1].Value, 16)
-          if (-not ($style -band 0x08000000) -or -not ($style -band 0x80)) {
-            "::error title=Wrong overlay window style::0x$($m.Groups[1].Value) is missing WS_EX_NOACTIVATE or WS_EX_TOOLWINDOW"
+          # needs WS_EX_NOACTIVATE and WS_EX_TOOLWINDOW, and no WS_EX_APPWINDOW (taskbar, Alt+Tab)
+          if (-not ($style -band 0x08000000) -or -not ($style -band 0x80) -or ($style -band 0x40000)) {
+            "::error title=Wrong overlay window style::0x$($m.Groups[1].Value): needs 0x08000000 and 0x80 set, 0x40000 clear"
             exit 1
           }
           "::notice title=Overlay started::ex-style 0x$($m.Groups[1].Value)"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: LiveTranslate
           path: target/release/LiveTranslate.exe

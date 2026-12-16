@@ -1,6 +1,6 @@
 [package]
 name = "live-translate"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "Type in one language; the translation is typed live into any Windows app."
 repository = "https://github.com/s-rakim/translate"

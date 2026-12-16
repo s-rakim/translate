@@ -41,5 +41,16 @@ if (-not (Test-Path 'node_modules\typescript')) { npm install }
 if ($Test) { cargo test; exit $LASTEXITCODE }
 if ($Debug) { cargo build } else { cargo build --release }
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-$exe = if ($Debug) { 'target\debug\LiveTranslate.exe' } else { 'target\release\LiveTranslate.exe' }
-Write-Host "Built $exe"
+$dir = if ($Debug) { 'target\debug' } else { 'target\release' }
+$exe = Join-Path $dir 'LiveTranslate.exe'
+if ($host_ -like '*windows-gnu*') {
+    # A GNU build loads WebView2's loader (WebView2Loader.dll) when it starts;
+    # an MSVC build has it linked in. So the DLL goes next to the exe.
+    $dll = Get-ChildItem "$dir\build\webview2-com-sys-*\out\x64\WebView2Loader.dll" -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if (-not $dll) { throw 'WebView2Loader.dll is missing from the build output' }
+    Copy-Item $dll.FullName $dir -Force
+    Write-Host "Built $exe (keep WebView2Loader.dll next to it)"
+} else {
+    Write-Host "Built $exe"
+}

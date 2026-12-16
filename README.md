@@ -50,6 +50,10 @@ Two notes for the GNU toolchain, both handled for you:
   assembler. LLVM's does: it is `llvm-ar.exe` copied under the name
   `dlltool.exe` into `%USERPROFILE%\.cargo\gnu-tools`, which `build.ps1` puts
   on `PATH`.
+- **WebView2Loader.dll**: a GNU build loads WebView2's loader from a DLL,
+  which has to sit next to the exe; `build.ps1` copies it there. (With the
+  MSVC toolchain it is linked into the exe. The download on the Releases page
+  is built that way, so it is a single file.)
 - **lld**: `.cargo\config.toml` links with `rust-lld` (it ships with Rust)
   instead of MinGW's GNU `ld`. GNU `ld` leaves some import slots empty when it
   mixes the import libraries LLVM's dlltool makes with MinGW's own, and the
@@ -58,9 +62,13 @@ Two notes for the GNU toolchain, both handled for you:
 
 ## Start it
 
-Run `target\release\LiveTranslate.exe` (copy it anywhere you like; it's a
-single file). A tray icon (blue **A文**) appears; click it to show or hide the
-overlay.
+The easy way: download `LiveTranslate.exe` from the
+[Releases](https://github.com/s-rakim/translate/releases) page and run it. It's
+a single file you can put anywhere. A tray icon (blue **A文**) appears; click it
+to show or hide the overlay.
+
+If you built it yourself, run `target\release\LiveTranslate.exe`. A GNU build
+needs the `WebView2Loader.dll` next to it, so move both together.
 
 ## Keys while translation is on
 
@@ -187,10 +195,12 @@ compiles from there: `rustup target add x86_64-pc-windows-gnu`, then
 `cargo check --target x86_64-pc-windows-gnu --all-targets`.
 
 Every push to `main` is built and tested on Windows by GitHub Actions
-(`.github/workflows/windows.yml`), which also starts the exe once to check
-that the overlay comes up. To publish a release, create one on the
-repository's Releases page with a new tag such as `v0.3.0` (or push that
-tag). The same build then attaches `LiveTranslate.exe` to it.
+(`.github/workflows/windows.yml`), with both the MSVC and the GNU toolchain.
+Each exe is also started once from an empty folder, with only Windows' own
+folders on `PATH`, to check that it runs on its own and the overlay comes up.
+To publish a release, create one on the repository's Releases page with a new
+tag such as `v0.3.0` (or push that tag). The MSVC build is then attached to
+it as `LiveTranslate.exe`.
 
 For an end-to-end test, a debug build started with the environment variable
 `LIVETRANSLATE_TEST_INPUT=1` treats simulated keystrokes (from a script using

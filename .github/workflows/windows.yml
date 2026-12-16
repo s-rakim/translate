@@ -1,6 +1,8 @@
-# Builds and tests Live Translate on Windows the same way the README does
-# (GNU toolchain + build.ps1), starts the exe once to make sure the overlay
-# comes up, and on a version tag (v1.2.3) publishes the exe as a release.
+# Builds and tests Live Translate on Windows with both toolchains, using
+# build.ps1 as the README does, then starts each exe from an empty folder to
+# make sure it runs on its own. On a version tag (v1.2.3) the MSVC build is
+# published as the release: WebView2's loader and the C runtime are linked
+# into it, so it is a single file.
 name: Windows build
 
 on:
@@ -15,8 +17,13 @@ permissions:
 
 jobs:
   build:
+    name: build (${{ matrix.toolchain }})
     runs-on: windows-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: [msvc, gnu]
     defaults:
       run:
         shell: pwsh
@@ -27,13 +34,15 @@ jobs:
         with:
           node-version: 22
 
-      - name: Rust (GNU toolchain, as in the README)
+      - name: Rust (${{ matrix.toolchain }} toolchain)
         run: |
-          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --no-self-update
-          rustup default stable-x86_64-pc-windows-gnu
+          rustup toolchain install stable-x86_64-pc-windows-${{ matrix.toolchain }} --profile minimal --no-self-update
+          rustup default stable-x86_64-pc-windows-${{ matrix.toolchain }}
           rustc -vV
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.toolchain }}
 
       # Each step keeps its output; if it fails, the last lines become an
       # error annotation, so the failure can be read without the full log.
@@ -42,7 +51,7 @@ jobs:
           & .\build.ps1 -Test *> test.log; $code = $LASTEXITCODE
           Get-Content test.log
           if ($code) {
-            "::error title=build.ps1 -Test failed::" + ((Get-Content test.log -Tail 40) -join '%0A')
+            "::error title=build.ps1 -Test failed (${{ matrix.toolchain }})::" + ((Get-Content test.log -Tail 40) -join '%0A')
             exit $code
           }
 
@@ -51,52 +60,67 @@ jobs:
           & .\build.ps1 *> build.log; $code = $LASTEXITCODE
           Get-Content build.log
           if ($code) {
-            "::error title=build.ps1 failed::" + ((Get-Content build.log -Tail 40) -join '%0A')
+            "::error title=build.ps1 failed (${{ matrix.toolchain }})::" + ((Get-Content build.log -Tail 40) -join '%0A')
             exit $code
           }
 
-      - name: Start it and check the overlay
+      # What a user gets: the exe, plus WebView2Loader.dll for a GNU build.
+      - name: Package
         run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item target\release\LiveTranslate.exe dist
+          if ('${{ matrix.toolchain }}' -eq 'gnu') { Copy-Item target\release\WebView2Loader.dll dist }
+          Get-ChildItem dist | Format-Table Name, Length
+
+      # Run it from an empty folder with only Windows' own folders on PATH, the
+      # way a downloaded copy runs, so a missing DLL can't go unnoticed.
+      - name: Start it on its own and check the overlay
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'alone'
+          New-Item -ItemType Directory $dir | Out-Null
+          Copy-Item dist\* $dir
           $log = Join-Path $env:APPDATA 'LiveTranslate\livetranslate.log'
           Remove-Item $log -ErrorAction SilentlyContinue
-          $app = Start-Process -FilePath target\release\LiveTranslate.exe -PassThru
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\Wbem"
+          $app = Start-Process -FilePath (Join-Path $dir 'LiveTranslate.exe') -WorkingDirectory $dir -PassThru
           $text = ''
-          for ($i = 0; $i -lt 30 -and $text -notmatch 'overlay ready'; $i++) {
+          for ($i = 0; $i -lt 30 -and $text -notmatch 'overlay ready' -and -not $app.HasExited; $i++) {
             Start-Sleep 1
             if (Test-Path $log) { $text = Get-Content $log -Raw }
           }
-          $exited = $app.HasExited
+          $exit = if ($app.HasExited) { '0x{0:X8}' -f $app.ExitCode } else { 'still running' }
           Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+          Write-Host "exit: $exit"
           Write-Host $text
           $m = [regex]::Match($text, 'overlay ready \(ex-style 0x([0-9a-f]+)\)')
           if (-not $m.Success) {
-            "::error title=The overlay did not start::exited early: $exited%0A" + ($text -replace "`r?`n", '%0A')
+            "::error title=The overlay did not start (${{ matrix.toolchain }})::exit code: $exit (0xC0000135 = a DLL is missing)%0A" + ($text -replace "`r?`n", '%0A')
             exit 1
           }
           $style = [Convert]::ToInt64($m.Groups[1].Value, 16)
           # needs WS_EX_NOACTIVATE and WS_EX_TOOLWINDOW, and no WS_EX_APPWINDOW (taskbar, Alt+Tab)
           if (-not ($style -band 0x08000000) -or -not ($style -band 0x80) -or ($style -band 0x40000)) {
-            "::error title=Wrong overlay window style::0x$($m.Groups[1].Value): needs 0x08000000 and 0x80 set, 0x40000 clear"
+            "::error title=Wrong overlay window style (${{ matrix.toolchain }})::0x$($m.Groups[1].Value): needs 0x08000000 and 0x80 set, 0x40000 clear"
             exit 1
           }
-          "::notice title=Overlay started::ex-style 0x$($m.Groups[1].Value)"
+          "::notice title=Overlay started on its own (${{ matrix.toolchain }})::$((Get-ChildItem $dir).Name -join ', '); ex-style 0x$($m.Groups[1].Value)"
 
       - uses: actions/upload-artifact@v5
         with:
-          name: LiveTranslate
-          path: target/release/LiveTranslate.exe
+          name: LiveTranslate-${{ matrix.toolchain }}
+          path: dist/
 
       - name: Publish the release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') && matrix.toolchain == 'msvc'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = $env:GITHUB_REF_NAME
-          $hash = (Get-FileHash target\release\LiveTranslate.exe -Algorithm SHA256).Hash.ToLower()
+          $hash = (Get-FileHash dist\LiveTranslate.exe -Algorithm SHA256).Hash.ToLower()
           $notes = @"
           Type in your own language and the translation is typed live into whatever app you're in: Word, Google Docs, Outlook, a chat box.
 
-          **Download ``LiveTranslate.exe`` and run it.** No installer and nothing to set up. It's a single file you can put anywhere. A blue **A文** icon appears in the tray, then press **Ctrl+Alt+T** to start translating.
+          **Download ``LiveTranslate.exe`` and run it.** No installer and nothing else to download: it's a single file you can put anywhere. A blue **A文** icon appears in the tray, then press **Ctrl+Alt+T** to start translating.
 
           - Needs Windows 10 or 11 with the WebView2 runtime, which both already include.
           - The exe isn't code-signed, so Windows SmartScreen may warn the first time. Click **More info**, then **Run anyway**.
@@ -107,10 +131,10 @@ jobs:
           gh release view $tag --json tagName *> $null
           if ($LASTEXITCODE -ne 0) {
             # tag pushed with git: make the release
-            gh release create $tag target\release\LiveTranslate.exe --title "Live Translate $tag" --notes $notes
+            gh release create $tag dist\LiveTranslate.exe --title "Live Translate $tag" --notes $notes
           } else {
             # release made on the Releases page: attach the exe, keep what was written there
-            gh release upload $tag target\release\LiveTranslate.exe --clobber
+            gh release upload $tag dist\LiveTranslate.exe --clobber
             $body = (gh release view $tag --json body --jq .body) -join "`n"
             if ([string]::IsNullOrWhiteSpace($body)) { $body = $notes } else { $body += "`n`nSHA-256 of LiveTranslate.exe: ``$hash``" }
             gh release edit $tag --notes $body

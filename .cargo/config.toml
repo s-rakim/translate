@@ -5,3 +5,9 @@
 [target.x86_64-pc-windows-gnu]
 linker = "rust-lld"
 rustflags = ["-C", "linker-flavor=ld.lld", "-C", "link-self-contained=yes"]
+
+# Windows MSVC toolchain (the downloadable release is built with it): link the
+# C runtime in, so the exe doesn't need the Visual C++ Redistributable. WebView2's
+# loader is linked in statically on MSVC as well, so the exe is a single file.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

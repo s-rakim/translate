@@ -45,11 +45,13 @@ $dir = if ($Debug) { 'target\debug' } else { 'target\release' }
 $exe = Join-Path $dir 'LiveTranslate.exe'
 if ($host_ -like '*windows-gnu*') {
     # A GNU build loads WebView2's loader (WebView2Loader.dll) when it starts;
-    # an MSVC build has it linked in. So the DLL goes next to the exe.
-    $dll = Get-ChildItem "$dir\build\webview2-com-sys-*\out\x64\WebView2Loader.dll" -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTime -Descending | Select-Object -First 1
-    if (-not $dll) { throw 'WebView2Loader.dll is missing from the build output' }
-    Copy-Item $dll.FullName $dir -Force
+    # an MSVC build has it linked in. So the DLL goes next to the exe. It ships
+    # in the webview2-com-sys crate, which cargo metadata finds for us.
+    $meta = cargo metadata --format-version 1 --locked --filter-platform $host_
+    $m = [regex]::Match("$meta", '"manifest_path":"([^"]*webview2-com-sys-[0-9][^"]*?)[\\/]+Cargo\.toml"')
+    $dll = if ($m.Success) { Join-Path ($m.Groups[1].Value -replace '\\\\', '\') 'x64\WebView2Loader.dll' }
+    if (-not $dll -or -not (Test-Path $dll)) { throw "WebView2Loader.dll not found (looked in: $dll)" }
+    Copy-Item $dll $dir -Force
     Write-Host "Built $exe (keep WebView2Loader.dll next to it)"
 } else {
     Write-Host "Built $exe"

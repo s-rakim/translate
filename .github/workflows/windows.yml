@@ -39,6 +39,7 @@ jobs:
           rustup toolchain install stable-x86_64-pc-windows-${{ matrix.toolchain }} --profile minimal --no-self-update
           rustup default stable-x86_64-pc-windows-${{ matrix.toolchain }}
           rustc -vV
+          "::notice title=Toolchain (${{ matrix.toolchain }})::$(rustc -V); $(cargo -V)"
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -48,7 +49,7 @@ jobs:
       # error annotation, so the failure can be read without the full log.
       - name: Test
         run: |
-          & .\build.ps1 -Test *> test.log; $code = $LASTEXITCODE
+          try { & .\build.ps1 -Test *> test.log; $code = $LASTEXITCODE } catch { "$_" | Add-Content test.log; $code = 1 }
           Get-Content test.log
           if ($code) {
             "::error title=build.ps1 -Test failed (${{ matrix.toolchain }})::" + ((Get-Content test.log -Tail 40) -join '%0A')
@@ -57,7 +58,7 @@ jobs:
 
       - name: Build
         run: |
-          & .\build.ps1 *> build.log; $code = $LASTEXITCODE
+          try { & .\build.ps1 *> build.log; $code = $LASTEXITCODE } catch { "$_" | Add-Content build.log; $code = 1 }
           Get-Content build.log
           if ($code) {
             "::error title=build.ps1 failed (${{ matrix.toolchain }})::" + ((Get-Content build.log -Tail 40) -join '%0A')
@@ -67,9 +68,14 @@ jobs:
       # What a user gets: the exe, plus WebView2Loader.dll for a GNU build.
       - name: Package
         run: |
-          New-Item -ItemType Directory dist | Out-Null
-          Copy-Item target\release\LiveTranslate.exe dist
-          if ('${{ matrix.toolchain }}' -eq 'gnu') { Copy-Item target\release\WebView2Loader.dll dist }
+          try {
+            New-Item -ItemType Directory dist | Out-Null
+            Copy-Item target\release\LiveTranslate.exe dist
+            if ('${{ matrix.toolchain }}' -eq 'gnu') { Copy-Item target\release\WebView2Loader.dll dist }
+          } catch {
+            "::error title=Packaging failed (${{ matrix.toolchain }})::$_"
+            exit 1
+          }
           Get-ChildItem dist | Format-Table Name, Length
 
       # Run it from an empty folder with only Windows' own folders on PATH, the
